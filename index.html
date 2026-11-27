@@ -1,0 +1,28 @@
+﻿<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Finanças Moa</title>
+  <meta name="theme-color" content="#0b0d12">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <main id="app" aria-live="polite"></main>
+  <button id="fab" aria-label="Novo lançamento">＋</button>
+  <div id="sheet" hidden></div>
+  <div id="toast" role="status" hidden></div>
+  <nav aria-label="Navegação principal">
+    <a href="#mes"><span aria-hidden="true">◔</span>Mês</a>
+    <a href="#lancamentos"><span aria-hidden="true">☰</span>Lançamentos</a>
+    <a href="#proximos"><span aria-hidden="true">＄</span>Caixa</a>
+    <a href="#patrimonio"><span aria-hidden="true">▲</span>Patrimônio</a>
+    <a href="#analise"><span aria-hidden="true">◎</span>Análise</a>
+    <a href="#mais"><span aria-hidden="true">⚙</span>Orçamento</a>
+  </nav>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
