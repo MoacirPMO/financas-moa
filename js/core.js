@@ -127,6 +127,8 @@ export async function sairNuvem() {
   return null;
 }
 export const emailNuvem = N.email;
+/** Busca os lançamentos dos bancos (função "pluggy" no Supabase). */
+export const buscarBancos = desde => N.funcao('pluggy', { desde });
 export function copiaAnterior() { try { return JSON.parse(localStorage.getItem(KEY + '-anterior')); } catch { return null; } }
 
 export function salvar(st) {

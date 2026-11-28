@@ -54,6 +54,20 @@ async function req(caminho, opts = {}) {
   return r.status === 204 || r.status === 201 ? null : r.json();
 }
 
+/** Chama uma função do Supabase (Edge Function) com o seu login. */
+export async function funcao(nome, corpo) {
+  const r = await fetch(`${base()}/functions/v1/${nome}`, {
+    method: 'POST', cache: 'no-store',
+    headers: { apikey: NUVEM.chave, Authorization: `Bearer ${await token()}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(corpo || {}),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) throw new Error(j.erro || 'A função não aceitou o seu login. Saia e entre de novo.');
+  if (r.status === 404 && !j.erro) throw new Error('A função "' + nome + '" ainda não foi criada no Supabase.');
+  if (!r.ok) throw new Error(j.erro || j.message || j.msg || `erro ${r.status}`);
+  return j;
+}
+
 /** A versão da nuvem: { dados, salvo_em } ou null se ainda não há nada lá. */
 export async function baixar() {
   const linhas = await req('financas?select=dados,salvo_em');

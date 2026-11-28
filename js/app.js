@@ -1,5 +1,5 @@
 import * as C from './core.js';
-import { lerOFX, lerCSV } from './importar.js';
+import { lerOFX, lerCSV, deBancos } from './importar.js';
 
 let st = C.carregar();
 const ui = {
@@ -15,7 +15,7 @@ const fmtD = d => `${C.pad(d.getDate())}/${C.pad(d.getMonth() + 1)}`;
 const fmtISO = s => s.split('-').reverse().slice(0, 2).join('/');
 const pct = v => `${Math.round(v * 100)}%`;
 const salvar = () => C.salvar(st);
-const CONTAS = ['Nubank', 'C6', 'Itaú', 'XP', 'Dinheiro'];
+const CONTAS = ['Nubank', 'Nubank Empresas', 'C6', 'Itaú', 'XP', 'Dinheiro'];
 const PESSOAS = ['Mãe', 'Thayse', 'Pai', 'Outra'];
 const TIPO_LANC = { renda: 'renda', investimento: 'investimento', fixo: 'despesa', variavel: 'despesa' };
 const itemPorId = id => st.items.find(i => i.id === id);
@@ -354,7 +354,8 @@ function viewLancamentos() {
   }).join('')}`).join('');
   return `${navMes()}
   <button class="primario cheio" data-act="add">＋ Novo lançamento</button>
-  <details class="card" ${ui.imp ? 'open' : ''}>
+  ${cardBancos()}
+  <details class="card" ${ui.imp && !ui.imp.bancos ? 'open' : ''}>
     <summary>Importar extrato do banco (OFX ou CSV)</summary>
     <p class="nota">No app do banco, exporte o extrato ou a fatura em OFX/CSV e escolha o arquivo aqui. O app sugere o item pelo nome e lembra das suas escolhas.</p>
     <div class="dupla">
@@ -363,15 +364,55 @@ function viewLancamentos() {
     </div>
     <label class="check"><input type="checkbox" data-imp="cartao" ${ui.impOpts.cartao ? 'checked' : ''}> CSV de fatura (valor positivo = gasto)</label>
     <input type="file" id="arq" accept=".ofx,.csv,.txt">
-    ${ui.imp ? viewImport() : ''}
+    ${ui.imp && !ui.imp.bancos ? viewImport() : ''}
   </details>
   <h2>${movs.length} lançamentos <small>toque para editar</small></h2>
   <section class="lista">${lista || '<p class="vazio">Nenhum lançamento neste mês.</p>'}</section>`;
 }
+// ---------- Bancos (Open Finance via Meu Pluggy) ----------
+const logadoNuvem = () => ['ok', 'salvando', 'erro'].includes(C.armazenamento.nuvem);
+/** Data sugerida para buscar: uma semana antes do último lançamento que veio dos bancos (ou 1º do mês passado). */
+function desdeSugerido() {
+  const ult = st.transactions.filter(t => String(t.fitid || '').startsWith('pluggy:')).map(t => t.data).sort().pop();
+  if (ult) { const d = new Date(ult + 'T12:00:00'); d.setDate(d.getDate() - 7); return d.toISOString().slice(0, 10); }
+  const h = new Date(); return `${h.getMonth() === 0 ? h.getFullYear() - 1 : h.getFullYear()}-${C.pad(h.getMonth() === 0 ? 12 : h.getMonth())}-01`;
+}
+function cardBancos() {
+  if (!logadoNuvem()) return '';
+  const b = ui.bancos || {};
+  const info = b.resp ? (() => {
+    const contas = b.resp.contas.map(c => {
+      const vence = c.consentExpiresAt ? new Date(c.consentExpiresAt) : null;
+      const dias = vence ? Math.round((vence - Date.now()) / 864e5) : null;
+      return `<li>${esc(c.banco)} · ${esc(c.nome)}${dias != null && dias < 30 ? ` <span class="alerta-txt">autorização vence em ${dias} dias</span>` : ''}</li>`;
+    }).join('');
+    const avisos = b.resp.avisos.map(a => `<p class="neg">${esc(a)}</p>`).join('');
+    return `<ul class="nota contas-banco">${contas}</ul>${avisos}`;
+  })() : '';
+  return `<details class="card" ${ui.imp?.bancos || b.erro || b.buscando ? 'open' : ''}>
+    <summary>Buscar dos bancos (Open Finance)</summary>
+    <p class="nota">Traz os lançamentos de Itaú, C6, Nubank e XP pelo Meu Pluggy. Os bancos atualizam uma vez por dia. Nada entra sem você conferir.</p>
+    <div class="dupla"><label>A partir de<input type="date" id="bancos-desde" value="${esc(b.desde || desdeSugerido())}"></label>
+    <label>&nbsp;<button class="primario" data-act="bancos-buscar" ${b.buscando ? 'disabled' : ''}>${b.buscando ? 'Buscando…' : 'Buscar lançamentos'}</button></label></div>
+    ${b.erro ? `<p class="neg">${esc(b.erro)}</p>` : ''}${info}
+    ${ui.imp?.bancos ? viewImport() : ''}
+  </details>`;
+}
+/** Marca o que já existe (mesmo id do banco) ou parece um lançamento seu (mesmo valor, até 3 dias de diferença). */
+function marcarLinhas(linhas) {
+  const chaves = new Set(st.transactions.map(t => t.fitid || `${t.data}|${t.valor}|${t.desc}`));
+  const dia = s => Date.parse(s + 'T12:00:00') / 864e5;
+  const manuais = st.transactions.filter(t => !t.fitid && t.origem !== 'planilha');
+  return linhas.map(l => {
+    const dup = chaves.has(l.fitid || `${l.data}|${l.valor}|${l.desc}`);
+    const parecido = !dup && manuais.find(t => Math.abs(t.valor - l.valor) < 0.01 && Math.abs(dia(t.data) - dia(l.data)) <= 3);
+    return { ...l, dup, parecido: parecido ? `${parecido.desc} ${fmtISO(parecido.data)}` : '', ok: !dup && !parecido && !l.aviso, item: C.sugerirItem(st, l.desc) };
+  });
+}
 function viewImport() {
   const linhas = ui.imp.map((l, i) => `
     <tr class="${l.dup ? 'dup' : ''}"><td><input type="checkbox" data-impl="${i}" data-campo="ok" ${l.ok ? 'checked' : ''} aria-label="Importar linha"></td>
-    <td>${fmtISO(l.data)}</td><td>${esc(l.desc)}${l.dup ? ' <span class="tag">já existe</span>' : ''}</td>
+    <td>${fmtISO(l.data)}</td><td>${esc(l.desc)}${l.conta && ui.imp.bancos ? ` <span class="tag">${esc(l.conta)}${l.forma === 'credito' ? ' · cartão' : ''}</span>` : ''}${l.dup ? ' <span class="tag">já existe</span>' : ''}${l.parecido ? ` <span class="tag" title="${esc(l.parecido)}">parece com: ${esc(l.parecido)}</span>` : ''}${l.aviso ? ` <span class="tag">${esc(l.aviso)}</span>` : ''}</td>
     <td class="${l.entrada ? 'pos' : ''}">${l.entrada ? '+' : ''}${R(l.valor)}</td>
     <td><select data-impl="${i}" data-campo="item">${opcoesItens(l.entrada ? 'renda' : 'despesa', l.item, C.competencia(l.data, st.settings.diaCiclo, l.entrada ? 'renda' : 'despesa'))}</select></td></tr>`).join('');
   const n = ui.imp.filter(l => l.ok).length;
@@ -945,10 +986,23 @@ document.addEventListener('click', e => {
   else if (act === 'recebido') { const t = st.transactions.find(t => t.id === id); if (t) { t.recebido = true; salvar(); render(); } }
   else if (act === 'item-del') { e.preventDefault(); if (confirm('Excluir este item do orçamento?')) { st.items = st.items.filter(i => i.id !== id); salvar(); render(); } }
   else if (act === 'imp-cancel') { ui.imp = null; render(); }
+  else if (act === 'bancos-buscar') {
+    const desde = $('#bancos-desde')?.value || desdeSugerido();
+    ui.bancos = { desde, buscando: true }; ui.imp = null; render();
+    C.buscarBancos(desde).then(resp => {
+      const linhas = marcarLinhas(deBancos(resp, ui.impOpts.conta)).sort((a, b) => b.data.localeCompare(a.data));
+      ui.bancos = { desde, resp };
+      if (linhas.length) { ui.imp = linhas; ui.imp.bancos = true; }
+      else ui.bancos.erro = `Nenhum lançamento confirmado desde ${fmtISO(desde)}.`;
+    }).catch(err => {
+      ui.bancos = { desde, erro: err instanceof TypeError ? 'Sem conexão com a internet.' : err.message };
+    }).finally(render);
+  }
   else if (act === 'imp-ok') {
     for (const l of ui.imp.filter(l => l.ok)) {
       st.transactions.push({ id: C.uid(), data: l.data, desc: l.desc, valor: l.valor, tipo: l.entrada ? 'renda' : 'despesa', item: l.item,
-        forma: l.entrada ? 'debito' : ui.impOpts.forma, parcelas: 1, conta: ui.impOpts.conta, origem: 'extrato', fitid: l.fitid });
+        forma: l.forma || (l.entrada ? 'debito' : ui.impOpts.forma), parcelas: 1, conta: l.conta || ui.impOpts.conta,
+        origem: ui.imp.bancos ? 'banco' : 'extrato', fitid: l.fitid });
     }
     const n = ui.imp.filter(l => l.ok).length;
     ui.imp = null; salvar(); render(); toast(`${n} lançamentos importados`);
@@ -1041,11 +1095,7 @@ document.addEventListener('change', async e => {
     const txt = await el.files[0].text();
     try {
       const linhas = /<OFX>|<STMTTRN>/i.test(txt) ? lerOFX(txt) : lerCSV(txt, ui.impOpts.cartao);
-      const chaves = new Set(st.transactions.map(t => t.fitid || `${t.data}|${t.valor}|${t.desc}`));
-      ui.imp = linhas.map(l => {
-        const dup = chaves.has(l.fitid || `${l.data}|${l.valor}|${l.desc}`);
-        return { ...l, dup, ok: !dup, item: C.sugerirItem(st, l.desc) };
-      });
+      ui.imp = marcarLinhas(linhas);
       if (!ui.imp.length) alert('Nenhum lançamento encontrado no arquivo.');
     } catch (err) { alert(err.message); }
     render(); return;

@@ -29,6 +29,46 @@ export function lerOFX(txt) {
   return out;
 }
 
+/** Nome da conta do app (Nubank, C6, Itaú, XP) a partir do nome do banco/conta no Pluggy. */
+export function contaDoBanco(c) {
+  if (c.bancoDefinido && c.banco) return c.banco; // nome dado no Secret PLUGGY_ITEM_IDS (Banco=id)
+  const s = `${c.banco || ''} ${c.nome || ''} ${c.marketingName || ''}`.toLowerCase();
+  if (/nubank|nu pagamentos/.test(s) && /empresa|pj\b|mei\b/.test(s)) return 'Nubank Empresas';
+  if (/nubank|nu pagamentos|\bnu\b/.test(s)) return 'Nubank';
+  if (/\bc6\b/.test(s)) return 'C6';
+  if (/ita[uú]/.test(s)) return 'Itaú';
+  if (/\bxp\b/.test(s)) return 'XP';
+  return null;
+}
+const FATURA = /pagamento.{0,12}fatura|pgto.{0,6}fatura|pag\.? fatura|fatura.{0,12}cart[aã]o|credit card payment/i;
+
+/**
+ * Lançamentos vindos do Pluggy → linhas da tela de revisão.
+ * - Cartão: valor positivo = compra; negativo = pagamento/estorno.
+ * - Conta: "type" DEBIT = saída, CREDIT = entrada.
+ * - Pagamento de fatura vem desmarcado: as compras já entram pelo cartão (senão contaria 2 vezes).
+ * - Pendentes ficam de fora (o id muda quando o banco confirma, e duplicaria).
+ * - Data em horário de Brasília.
+ */
+export function deBancos(resp, contaPadrao) {
+  const contas = Object.fromEntries((resp.contas || []).map(c => [c.id, c]));
+  return (resp.transacoes || []).filter(t => t.status !== 'PENDING' && Number(t.amount)).map(t => {
+    const c = contas[t.accountId] || {};
+    const cartao = c.tipo === 'CREDIT';
+    const entrada = cartao ? t.amount < 0 : t.type === 'CREDIT';
+    const data = new Date(new Date(t.date).getTime() - 3 * 36e5).toISOString().slice(0, 10);
+    const desc = t.parcelas > 1 ? `${t.description} (${t.parcela}/${t.parcelas})` : t.description;
+    const aviso = FATURA.test(`${t.description} ${t.category}`) ? 'pagamento de fatura'
+      : cartao && entrada ? 'pagamento ou estorno no cartão' : '';
+    return {
+      data, desc, valor: Math.abs(Number(t.amount)), entrada, fitid: 'pluggy:' + t.id,
+      conta: contaDoBanco(c) || contaPadrao, forma: cartao ? 'credito' : 'debito',
+      origemConta: [c.banco, c.nome].filter(Boolean).join(' · '),
+      aviso,
+    };
+  });
+}
+
 function linhasCSV(txt) {
   const linhas = txt.replace(/^﻿/, '').split(/\r?\n/).filter(l => l.trim());
   const sep = (linhas[0].match(/;/g) || []).length > (linhas[0].match(/,/g) || []).length ? ';' : ',';
