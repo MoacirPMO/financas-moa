@@ -41,6 +41,8 @@ export function contaDoBanco(c) {
   return null;
 }
 const FATURA = /pagamento.{0,12}fatura|pgto.{0,6}fatura|pag\.? fatura|fatura.{0,12}cart[aã]o|credit card payment/i;
+// Dinheiro que só muda de lugar entre as suas contas/investimentos (não é renda nem gasto).
+const INTERNA = /mesma titularidade|same.?(person|owner)|own account|entre contas|transfer[eê]ncia.{0,20}pr[oó]pria|moacir|aplica[cç][aã]o|resgate|\brdb\b|\bcdb\b|tesouro|caixinha|porquinho|investiment|transfer.{0,10}investment|guardado|dinheiro guardado/i;
 
 /**
  * Lançamentos vindos do Pluggy → linhas da tela de revisão.
@@ -58,11 +60,15 @@ export function deBancos(resp, contaPadrao) {
     const entrada = cartao ? t.amount < 0 : t.type === 'CREDIT';
     const data = new Date(new Date(t.date).getTime() - 3 * 36e5).toISOString().slice(0, 10);
     const desc = t.parcelas > 1 ? `${t.description} (${t.parcela}/${t.parcelas})` : t.description;
-    const aviso = FATURA.test(`${t.description} ${t.category}`) ? 'pagamento de fatura'
-      : cartao && entrada ? 'pagamento ou estorno no cartão' : '';
+    const conta = contaDoBanco(c) || contaPadrao;
+    const texto = `${t.description} ${t.category} ${t.operationType}`;
+    const aviso = FATURA.test(texto) ? 'pagamento de fatura'
+      : cartao && entrada ? 'pagamento ou estorno no cartão'
+      : INTERNA.test(texto) ? 'entre suas contas / investimento'
+      : conta === 'Nubank Empresas' ? 'conta da empresa (MEI)' : '';
     return {
       data, desc, valor: Math.abs(Number(t.amount)), entrada, fitid: 'pluggy:' + t.id,
-      conta: contaDoBanco(c) || contaPadrao, forma: cartao ? 'credito' : 'debito',
+      conta, forma: cartao ? 'credito' : 'debito',
       origemConta: [c.banco, c.nome].filter(Boolean).join(' · '),
       aviso,
     };

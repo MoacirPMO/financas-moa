@@ -364,7 +364,7 @@ function viewLancamentos() {
     </div>
     <label class="check"><input type="checkbox" data-imp="cartao" ${ui.impOpts.cartao ? 'checked' : ''}> CSV de fatura (valor positivo = gasto)</label>
     <input type="file" id="arq" accept=".ofx,.csv,.txt">
-    ${ui.imp && !ui.imp.bancos ? viewImport() : ''}
+    ${ui.imp && !ui.imp.bancos ? viewImport() : (logadoNuvem() ? '' : botaoDesfazer())}
   </details>
   <h2>${movs.length} lançamentos <small>toque para editar</small></h2>
   <section class="lista">${lista || '<p class="vazio">Nenhum lançamento neste mês.</p>'}</section>`;
@@ -395,7 +395,7 @@ function cardBancos() {
     <div class="dupla"><label>A partir de<input type="date" id="bancos-desde" value="${esc(b.desde || desdeSugerido())}"></label>
     <label>&nbsp;<button class="primario" data-act="bancos-buscar" ${b.buscando ? 'disabled' : ''}>${b.buscando ? 'Buscando…' : 'Buscar lançamentos'}</button></label></div>
     ${b.erro ? `<p class="neg">${esc(b.erro)}</p>` : ''}${info}
-    ${ui.imp?.bancos ? viewImport() : ''}
+    ${ui.imp?.bancos ? viewImport() : botaoDesfazer()}
   </details>`;
 }
 /** Marca o que já existe (mesmo id do banco) ou parece um lançamento seu (mesmo valor, até 3 dias de diferença). */
@@ -406,13 +406,28 @@ function marcarLinhas(linhas) {
   return linhas.map(l => {
     const dup = chaves.has(l.fitid || `${l.data}|${l.valor}|${l.desc}`);
     const parecido = !dup && manuais.find(t => Math.abs(t.valor - l.valor) < 0.01 && Math.abs(dia(t.data) - dia(l.data)) <= 3);
-    return { ...l, dup, parecido: parecido ? `${parecido.desc} ${fmtISO(parecido.data)}` : '', ok: !dup && !parecido && !l.aviso, item: C.sugerirItem(st, l.desc) };
+    const item = C.sugerirItem(st, l.desc);
+    // Dos bancos, só vem marcado o que já tem item: assim nada entra como "Sem item definido" sem você ver.
+    const ok = !dup && !parecido && !l.aviso && (!l.fitid?.startsWith('pluggy:') || !!item);
+    return { ...l, dup, parecido: parecido ? `${parecido.desc} ${fmtISO(parecido.data)}` : '', ok, item };
   });
+}
+/** Lançamentos da última importação (para desfazer). */
+function ultimaImportacao() {
+  const u = st.ultimaImportacao;
+  if (u) { const n = st.transactions.filter(t => t.lote === u.lote).length; return n ? { ...u, n } : null; }
+  const antigos = st.transactions.filter(t => t.origem === 'banco' && !t.lote).length; // importados antes de existir o "desfazer"
+  return antigos ? { lote: null, n: antigos, quando: null } : null;
+}
+function botaoDesfazer() {
+  const u = ultimaImportacao(); if (!u) return '';
+  const quando = u.quando ? ` de ${new Date(u.quando).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}` : ' dos bancos';
+  return `<button class="perigo" data-act="imp-desfazer">Desfazer a última importação${quando} (${u.n} lançamentos)</button>`;
 }
 function viewImport() {
   const linhas = ui.imp.map((l, i) => `
     <tr class="${l.dup ? 'dup' : ''}"><td><input type="checkbox" data-impl="${i}" data-campo="ok" ${l.ok ? 'checked' : ''} aria-label="Importar linha"></td>
-    <td>${fmtISO(l.data)}</td><td>${esc(l.desc)}${l.conta && ui.imp.bancos ? ` <span class="tag">${esc(l.conta)}${l.forma === 'credito' ? ' · cartão' : ''}</span>` : ''}${l.dup ? ' <span class="tag">já existe</span>' : ''}${l.parecido ? ` <span class="tag" title="${esc(l.parecido)}">parece com: ${esc(l.parecido)}</span>` : ''}${l.aviso ? ` <span class="tag">${esc(l.aviso)}</span>` : ''}</td>
+    <td>${fmtISO(l.data)}</td><td>${esc(l.desc)}${l.conta && ui.imp.bancos ? ` <span class="tag">${esc(l.conta)}${l.forma === 'credito' ? ' · cartão' : ''}</span>` : ''}${l.dup ? ' <span class="tag">já existe</span>' : ''}${l.parecido ? ` <span class="tag" title="${esc(l.parecido)}">parece com: ${esc(l.parecido)}</span>` : ''}${l.aviso ? ` <span class="tag">${esc(l.aviso)}</span>` : ''}${!l.item && !l.dup && !l.aviso && !l.parecido ? ' <span class="tag alerta-txt">escolha o item</span>' : ''}</td>
     <td class="${l.entrada ? 'pos' : ''}">${l.entrada ? '+' : ''}${R(l.valor)}</td>
     <td><select data-impl="${i}" data-campo="item">${opcoesItens(l.entrada ? 'renda' : 'despesa', l.item, C.competencia(l.data, st.settings.diaCiclo, l.entrada ? 'renda' : 'despesa'))}</select></td></tr>`).join('');
   const n = ui.imp.filter(l => l.ok).length;
@@ -998,13 +1013,22 @@ document.addEventListener('click', e => {
       ui.bancos = { desde, erro: err instanceof TypeError ? 'Sem conexão com a internet.' : err.message };
     }).finally(render);
   }
+  else if (act === 'imp-desfazer') {
+    const u = ultimaImportacao();
+    if (u && confirm(`Remover os ${u.n} lançamentos da última importação? Os outros lançamentos não mudam.`)) {
+      st.transactions = st.transactions.filter(t => u.lote ? t.lote !== u.lote : !(t.origem === 'banco' && !t.lote));
+      delete st.ultimaImportacao; salvar(); render(); toast(`${u.n} lançamentos removidos`);
+    }
+  }
   else if (act === 'imp-ok') {
+    const lote = 'imp-' + Date.now().toString(36);
     for (const l of ui.imp.filter(l => l.ok)) {
       st.transactions.push({ id: C.uid(), data: l.data, desc: l.desc, valor: l.valor, tipo: l.entrada ? 'renda' : 'despesa', item: l.item,
         forma: l.forma || (l.entrada ? 'debito' : ui.impOpts.forma), parcelas: 1, conta: l.conta || ui.impOpts.conta,
-        origem: ui.imp.bancos ? 'banco' : 'extrato', fitid: l.fitid });
+        origem: ui.imp.bancos ? 'banco' : 'extrato', fitid: l.fitid, lote });
     }
     const n = ui.imp.filter(l => l.ok).length;
+    if (n) st.ultimaImportacao = { lote, quando: new Date().toISOString() };
     ui.imp = null; salvar(); render(); toast(`${n} lançamentos importados`);
   }
   else if (act === 'exportar') {
@@ -1071,7 +1095,11 @@ document.addEventListener('change', async e => {
   if (el.dataset.imp) { ui.impOpts[el.dataset.imp] = el.type === 'checkbox' ? el.checked : el.value; return; }
   if (el.dataset.impl != null) {
     const l = ui.imp[+el.dataset.impl];
-    if (el.dataset.campo === 'ok') l.ok = el.checked; else l.item = el.value;
+    if (el.dataset.campo === 'ok') l.ok = el.checked;
+    else {
+      l.item = el.value;
+      if (l.item && !l.dup && !l.ok) { l.ok = true; const cb = el.closest('tr')?.querySelector('[data-campo="ok"]'); if (cb) cb.checked = true; }
+    }
     const btn = document.querySelector('[data-act="imp-ok"]'); if (btn) btn.textContent = `Importar ${ui.imp.filter(l => l.ok).length} lançamentos`;
     return;
   }
