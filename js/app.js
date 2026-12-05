@@ -920,7 +920,9 @@ function viewDados() {
     ${imp?.dados ? `<div class="saldo-item"><b>${esc(imp.dados.arquivo)}</b><br><small>salva em ${esc(imp.dados.modificado)} · ${imp.dados.items.length} itens · ${imp.dados.transactions.length} valores realizados · patrimônio de ${Object.keys(imp.dados.patrimonio?.saldos || {}).length} meses</small></div>
       ${blocoCorte(imp)}
       <div class="acoes"><button data-act="planilha-cancel">Cancelar</button><button data-act="planilha-ok">Só completar (juntar)</button></div>`
-      : `<button class="primario" data-act="planilha-ler" ${C.armazenamento.status === 'local' ? 'disabled' : ''}>${imp?.lendo ? 'Lendo a planilha…' : 'Ler planilha'}</button>`}
+      : C.armazenamento.status === 'local'
+        ? `<p class="neg">O servidor do PC não está rodando. Na pasta Financias, rode <b>python app/servidor.py</b>, deixe a janela aberta e aperte Ctrl+F5.</p>`
+        : `<button class="primario" data-act="planilha-ler">${imp?.lendo ? 'Lendo a planilha…' : 'Ler planilha'}</button>`}
   </div>`}
   <form id="f-config" class="card form">
     <div class="dupla"><label>Dia do salário (entradas a partir desse dia pagam o mês seguinte)<input name="diaCiclo" type="number" min="1" max="28" value="${st.settings.diaCiclo}"></label>
