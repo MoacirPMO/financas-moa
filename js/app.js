@@ -373,9 +373,14 @@ function viewLancamentos() {
 const logadoNuvem = () => ['ok', 'salvando', 'erro'].includes(C.armazenamento.nuvem);
 /** Data sugerida para buscar: uma semana antes do último lançamento que veio dos bancos (ou 1º do mês passado). */
 function desdeSugerido() {
+  const diaSeguinte = s => { const d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); };
+  let desde;
   const ult = st.transactions.filter(t => String(t.fitid || '').startsWith('pluggy:')).map(t => t.data).sort().pop();
-  if (ult) { const d = new Date(ult + 'T12:00:00'); d.setDate(d.getDate() - 7); return d.toISOString().slice(0, 10); }
-  const h = new Date(); return `${h.getMonth() === 0 ? h.getFullYear() - 1 : h.getFullYear()}-${C.pad(h.getMonth() === 0 ? 12 : h.getMonth())}-01`;
+  if (ult) { const d = new Date(ult + 'T12:00:00'); d.setDate(d.getDate() - 7); desde = d.toISOString().slice(0, 10); }
+  else { const h = new Date(); desde = `${h.getMonth() === 0 ? h.getFullYear() - 1 : h.getFullYear()}-${C.pad(h.getMonth() === 0 ? 12 : h.getMonth())}-01`; }
+  // Antes do corte quem vale é a planilha.
+  if (st.corte && desde <= st.corte) desde = diaSeguinte(st.corte);
+  return desde;
 }
 function cardBancos() {
   if (!logadoNuvem()) return '';
@@ -407,6 +412,7 @@ function marcarLinhas(linhas) {
     const dup = chaves.has(l.fitid || `${l.data}|${l.valor}|${l.desc}`);
     const parecido = !dup && manuais.find(t => Math.abs(t.valor - l.valor) < 0.01 && Math.abs(dia(t.data) - dia(l.data)) <= 3);
     const item = C.sugerirItem(st, l.desc);
+    if (!l.aviso && st.corte && l.data <= st.corte) l = { ...l, aviso: `antes de ${fmtISO(st.corte)}: já está na planilha` };
     // Dos bancos, só vem marcado o que já tem item: assim nada entra como "Sem item definido" sem você ver.
     const ok = !dup && !parecido && !l.aviso && (!l.fitid?.startsWith('pluggy:') || !!item);
     return { ...l, dup, parecido: parecido ? `${parecido.desc} ${fmtISO(parecido.data)}` : '', ok, item };
@@ -888,6 +894,18 @@ function cardNuvem() {
     ${ant ? `<p class="nota">Há uma cópia guardada deste aparelho (de ${ant.salvoEm ? new Date(ant.salvoEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '?'}), de antes da última troca pela versão da nuvem.</p>` : ''}
     <div class="acoes">${ant ? '<button data-act="usar-anterior">Usar a cópia guardada</button>' : ''}<button data-act="nuvem-sair">Sair da conta</button></div></div>`;
 }
+/** "dd/mm/aaaa hh:mm" → "aaaa-mm-dd" */
+const isoDeBR = s => { const m = String(s || '').match(/(\d{2})\/(\d{2})\/(\d{4})/); return m ? `${m[3]}-${m[2]}-${m[1]}` : C.hojeISO(); };
+function blocoCorte(imp) {
+  const corte = imp.corte || isoDeBR(imp.dados.modificado);
+  const pv = C.previaCorte(st, corte);
+  return `<div class="saldo-item"><b>A planilha vale até
+    <input type="date" id="planilha-corte" value="${esc(corte)}" max="${C.hojeISO()}"></b>
+    <p class="nota">O realizado até essa data fica <b>igual ao da planilha</b>. Saem ${pv.sai} lançamentos do app/bancos até essa data (${R(pv.valorSai)}), porque a planilha já tem esses valores.
+    Ficam as compras de outras pessoas (A receber)${pv.parcelados ? ` e ${pv.parcelados} compras parceladas` : ''}.
+    Depois dessa data vale o que você lançar no app e o que vier dos bancos (a busca dos bancos começa no dia seguinte).</p>
+    <button class="primario" data-act="planilha-corte">Usar a planilha até ${fmtISO(corte)}</button></div>`;
+}
 function viewDados() {
   const imp = ui.planilha;
   const ultima = st.planilha ? `Última atualização: ${esc(st.planilha.arquivo)} (salva em ${esc(st.planilha.modificado)})` : 'Ainda não atualizado pela planilha neste app.';
@@ -900,7 +918,8 @@ function viewDados() {
     <p class="nota">${ultima}</p>
     ${imp?.erro ? `<p class="neg">${esc(imp.erro)}</p>` : ''}
     ${imp?.dados ? `<div class="saldo-item"><b>${esc(imp.dados.arquivo)}</b><br><small>salva em ${esc(imp.dados.modificado)} · ${imp.dados.items.length} itens · ${imp.dados.transactions.length} valores realizados · patrimônio de ${Object.keys(imp.dados.patrimonio?.saldos || {}).length} meses</small></div>
-      <div class="acoes"><button data-act="planilha-cancel">Cancelar</button><button class="primario" data-act="planilha-ok">Atualizar agora</button></div>`
+      ${blocoCorte(imp)}
+      <div class="acoes"><button data-act="planilha-cancel">Cancelar</button><button data-act="planilha-ok">Só completar (juntar)</button></div>`
       : `<button class="primario" data-act="planilha-ler" ${C.armazenamento.status === 'local' ? 'disabled' : ''}>${imp?.lendo ? 'Lendo a planilha…' : 'Ler planilha'}</button>`}
   </div>`}
   <form id="f-config" class="card form">
@@ -979,6 +998,14 @@ document.addEventListener('click', e => {
     }).catch(err => { ui.planilha = { erro: 'Não consegui ler a planilha: ' + err.message }; render(); });
   }
   else if (act === 'planilha-cancel') { ui.planilha = null; render(); }
+  else if (act === 'planilha-corte') {
+    const corte = $('#planilha-corte')?.value || isoDeBR(ui.planilha.dados.modificado);
+    if (!confirm(`A planilha vai valer até ${fmtISO(corte)}/${corte.slice(0, 4)}. Os lançamentos do app e dos bancos até essa data serão trocados pelo realizado da planilha. Continuar?`)) return;
+    try { localStorage.setItem('financas-moa-v1-anterior', JSON.stringify(st)); } catch { /* ignora */ }
+    const r = C.substituirPlanilha(st, ui.planilha.dados, corte);
+    ui.planilha = null; ui.bancos = null; salvar(); render();
+    alert(`Pronto! A planilha vale até ${fmtISO(corte)}.\n\n• ${r.removidos} lançamentos do app/bancos trocados pela planilha\n• ${r.lancPlanilha} valores realizados da planilha\n• ${r.itensAtualizados} itens com orçado atualizado, ${r.itensNovos} itens novos\n• Patrimônio: ${r.mesesPatrimonio} meses${r.parcelados ? `\n• ${r.parcelados} compras parceladas mantidas` : ''}\n\nA versão anterior ficou guardada (Dados → Nuvem → Usar a cópia guardada).`);
+  }
   else if (act === 'planilha-ok') {
     const r = C.mesclarPlanilha(st, ui.planilha.dados);
     ui.planilha = null; salvar(); render();
@@ -1093,6 +1120,7 @@ document.addEventListener('change', async e => {
   }
   if (el.dataset.cancelmes) { ui.cancelar[el.dataset.cancelmes] = el.value; render(); return; }
   if (el.dataset.imp) { ui.impOpts[el.dataset.imp] = el.type === 'checkbox' ? el.checked : el.value; return; }
+  if (el.id === 'planilha-corte' && ui.planilha?.dados && el.value) { ui.planilha.corte = el.value; render(); return; }
   if (el.dataset.impl != null) {
     const l = ui.imp[+el.dataset.impl];
     if (el.dataset.campo === 'ok') l.ok = el.checked;

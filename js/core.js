@@ -186,6 +186,33 @@ export function resetar() {
  * - realizado da planilha: entra só o que passa do que você já lançou no app (não duplica);
  * - saldos de patrimônio dos meses da planilha: a planilha vale.
  */
+/**
+ * "A planilha vale até a data de corte": o realizado até essa data passa a ser exatamente o da planilha.
+ * - Lançamentos do app/bancos com data até o corte saem (a planilha já tem esses valores).
+ *   Ficam: compras de outras pessoas (A receber) e compras parceladas (as parcelas futuras dependem delas).
+ * - Depois do corte vale o que você lançar no app e o que vier dos bancos.
+ * - Orçado e patrimônio: igual ao "juntar" (a planilha vale).
+ */
+export function previaCorte(st, corte) {
+  const sai = st.transactions.filter(t => t.origem !== 'planilha' && t.data <= corte && !t.pessoa && !(t.parcelas > 1));
+  const ficaParcelado = st.transactions.filter(t => t.origem !== 'planilha' && t.data <= corte && t.parcelas > 1);
+  return { sai: sai.length, valorSai: sai.reduce((s, t) => s + t.valor, 0), parcelados: ficaParcelado.length };
+}
+export function substituirPlanilha(st, p, corte) {
+  const prev = previaCorte(st, corte);
+  st.transactions = st.transactions.filter(t => !(t.origem !== 'planilha' && t.data <= corte && !t.pessoa && !(t.parcelas > 1)));
+  // O realizado da planilha é por mês (datado no dia 5). No mês do corte, ele cobre só até o corte:
+  // data = o menor entre dia 5 e o corte (dias antes do 20, então o mês de competência não muda).
+  p = { ...p, transactions: p.transactions.filter(t => t.data.slice(0, 7) <= corte.slice(0, 7)).map(t => (t.data > corte ? { ...t, data: corte } : t)) };
+  // Lançamentos depois do corte somam por cima da planilha: ficam de fora da conta da "diferença".
+  const depois = st.transactions.filter(t => t.origem !== 'planilha' && t.data > corte);
+  st.transactions = st.transactions.filter(t => !(t.origem !== 'planilha' && t.data > corte));
+  const r = mesclarPlanilha(st, p); // sem lançamentos do app até o corte, entra todo o realizado da planilha
+  st.transactions.push(...depois);
+  st.corte = corte;
+  return { ...r, removidos: prev.sai, parcelados: prev.parcelados };
+}
+
 export function mesclarPlanilha(st, p) {
   const res = { itensNovos: 0, itensAtualizados: 0, lancPlanilha: 0, complementos: 0, mesesPatrimonio: 0 };
   const porId = Object.fromEntries(st.items.map(i => [i.id, i]));
