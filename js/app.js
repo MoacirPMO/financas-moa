@@ -287,7 +287,9 @@ function renderSheet() {
       <label>O valor digitado é${sel('valorModo', { total: 'O total da compra', parcela: 'O valor de cada parcela' }, s.valorModo || 'total', 'data-sheet="modo"')}</label></div>
       ${resumoParc ? `<p class="nota resumo-parc">${resumoParc}</p>` : ''}` : ''}
     <div class="dupla"><label>Data<input name="data" type="date" value="${s.data}" required data-sheet="data"></label>
-    <label>Conta${sel('conta', arr2obj(CONTAS), s.conta)}</label></div>
+    ${s.tipo === 'despesa' && C.ehCredito(s)
+      ? `<label>Cartão${sel('conta', arr2obj(C.CARTOES.includes(s.conta) ? C.CARTOES : [...C.CARTOES, s.conta]), s.conta)}</label>`
+      : `<label>Conta${sel('conta', arr2obj(CONTAS), s.conta)}</label>`}</div>
     <label>${parc ? 'Mês da 1ª parcela' : 'Mês do orçamento'}${sel('mesOrc', mesesOpc, s.mesOrc, 'data-sheet="mes"')}</label>
     ${s.tipo === 'despesa' ? `<details><summary>Mais opções</summary>
       <label>Compra de outra pessoa?${sel('pessoa', { '': 'Não, é minha', ...arr2obj(PESSOAS) }, s.pessoa)}</label>
@@ -343,7 +345,17 @@ function salvarSheet(outro) {
 
 // ================= Lançamentos =================
 function viewLancamentos() {
-  const movs = C.movimentos(st).filter(t => t.mes === ui.mes).sort((a, b) => (b.data + b.id).localeCompare(a.data + a.id));
+  const doMes = C.movimentos(st).filter(t => t.mes === ui.mes).sort((a, b) => (b.data + b.id).localeCompare(a.data + a.id));
+  const fc = ui.fConta || '';
+  const movs = doMes.filter(t => (!fc || t.conta === fc) && (!ui.fCredito || C.ehCredito(t)));
+  const contasMes = CONTAS.filter(c => C.CARTOES.includes(c) || doMes.some(t => t.conta === c));
+  const gastos = movs.filter(t => t.tipo === 'despesa').reduce((s, t) => s + t.valor, 0);
+  const filtro = `<div class="card filtro-conta">
+    <div class="chips">${['', ...contasMes].map(c => `<button data-act="f-conta" data-id="${esc(c)}" class="chip ${fc === c ? 'on' : ''}">${c ? esc(c) : 'Todas'}</button>`).join('')}</div>
+    <label class="check"><input type="checkbox" data-opt="fCredito" ${ui.fCredito ? 'checked' : ''}> Só cartão de crédito (à vista e parcelas)</label>
+    ${fc || ui.fCredito ? `<p class="nota">${movs.length} lançamentos · gastos ${R(gastos)} em ${C.nomeMes(ui.mes)} (mês do orçamento).
+      ${C.CARTOES.includes(fc) ? `<button class="link" data-act="ver-fatura" data-id="${esc(fc)}">Ver a fatura do ${esc(fc)} →</button>` : ''}</p>` : ''}
+  </div>`;
   const porDia = {};
   for (const t of movs) (porDia[t.data] ??= []).push(t);
   const lista = Object.entries(porDia).map(([d, ts]) => `<h3>${fmtISO(d)}</h3>${ts.map(t => {
@@ -367,7 +379,8 @@ function viewLancamentos() {
     ${ui.imp && !ui.imp.bancos ? viewImport() : (logadoNuvem() ? '' : botaoDesfazer())}
   </details>
   <h2>${movs.length} lançamentos <small>toque para editar</small></h2>
-  <section class="lista">${lista || '<p class="vazio">Nenhum lançamento neste mês.</p>'}</section>`;
+  ${filtro}
+  <section class="lista">${lista || `<p class="vazio">Nenhum lançamento ${fc || ui.fCredito ? 'com esse filtro' : ''} neste mês.</p>`}</section>`;
 }
 // ---------- Bancos (Open Finance via Meu Pluggy) ----------
 const logadoNuvem = () => ['ok', 'salvando', 'erro'].includes(C.armazenamento.nuvem);
@@ -791,9 +804,35 @@ function viewOrcamento() {
     <button class="primario">Adicionar</button>
   </form></details>
   <datalist id="cats">${categorias().map(c => `<option value="${esc(c)}">`).join('')}</datalist>
-  <div class="seg abas">${[['lista', 'Lista'], ['tabela', 'Tabela por mês']].map(([k, l]) => `<button data-act="orc-modo" data-id="${k}" class="${ui.orcModo === k ? 'on' : ''}">${l}</button>`).join('')}</div>
-  ${ui.orcModo === 'tabela' ? viewOrcTabela() : `<p class="nota">O número ao lado de cada item é o valor de ${C.nomeMes(m)}. Toque no item para mudar o valor de todo mês, até quando vai ou se é fixo/variável.</p>
+  <div class="seg abas">${[['lista', 'Lista'], ['tabela', 'Tabela por mês'], ['cartoes', 'Por cartão']].map(([k, l]) => `<button data-act="orc-modo" data-id="${k}" class="${ui.orcModo === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+  ${ui.orcModo === 'tabela' ? viewOrcTabela() : ui.orcModo === 'cartoes' ? viewFaturas() : `<p class="nota">O número ao lado de cada item é o valor de ${C.nomeMes(m)}. Toque no item para mudar o valor de todo mês, até quando vai ou se é fixo/variável.</p>
   ${grupos}`}`;
+}
+
+/** Fatura de cada cartão que vence no mês: para bater com a fatura do banco. */
+function viewFaturas() {
+  const m = ui.mes;
+  const cartao = C.CARTOES.includes(ui.cartao) ? ui.cartao : C.CARTOES[0];
+  const fats = Object.fromEntries(C.CARTOES.map(c => [c, C.fatura(st, c, m)]));
+  const f = fats[cartao], cfg = f.cfg;
+  const resumo = `<div class="grade cartoes">${C.CARTOES.map(c => `<button class="card cartao-res ${c === cartao ? 'on' : ''}" data-act="cartao" data-id="${esc(c)}">
+    <small>💳 ${esc(c)}</small><b>${R(fats[c].total)}</b><small>${fats[c].linhas.length} lançamentos</small></button>`).join('')}</div>`;
+  const linhas = f.linhas.map(t => {
+    const it = itemPorId(t.item);
+    return `<button class="lanc ${t.valor < 0 ? 'renda' : 'despesa'}" data-act="editar" data-id="${t.id}">
+      ${ic(it || { id: '', categoria: 'Outros' }, true)}<div><b>${esc(t.desc)}</b><small>${fmtISO(t.data)} · ${esc(it?.nome || 'sem item')}${t.parcela ? ' · parcela ' + t.parcela : ''}${t.origem === 'banco' ? ' · banco' : ''}${t.pessoa ? ' · de ' + esc(t.pessoa) : ''}</small></div>
+      <span class="${t.valor < 0 ? 'pos' : ''}">${t.valor < 0 ? '+' : ''}${R(Math.abs(t.valor))}</span></button>`;
+  }).join('');
+  return `<p class="nota">Fatura que <b>vence em ${C.nomeMes(m)}</b>, com as compras no crédito, as parcelas que caem nela e os estornos. Use ‹ › para trocar de fatura.</p>
+  ${resumo}
+  <div class="card form">
+    <div class="linha"><b>💳 ${esc(cartao)}</b><b>${R(f.total)}</b></div>
+    <small>${cfg.fecha ? `Compras de ${fmtISO(f.periodo.de)} a ${fmtISO(f.periodo.ate)}` : `Sem dia de fechamento: mostra as compras de ${C.nomeMes(C.addMeses(m, -1))}. Informe os dias abaixo para bater com o banco.`}</small>
+    <div class="dupla"><label>Fecha no dia<input type="number" min="1" max="31" value="${cfg.fecha || ''}" data-cartao-cfg="${esc(cartao)}" data-campo="fecha" placeholder="Ex.: 3"></label>
+    <label>Vence no dia<input type="number" min="1" max="31" value="${cfg.vence || ''}" data-cartao-cfg="${esc(cartao)}" data-campo="vence" placeholder="Ex.: 10"></label></div>
+  </div>
+  <section class="lista">${linhas || '<p class="vazio">Nenhum lançamento nesta fatura.</p>'}</section>
+  <p class="nota">Ficou faltando algo? Confira se o lançamento está com a conta <b>${esc(cartao)}</b> e a forma <b>Crédito</b> ou <b>Parcelado</b>. Os lançamentos que vieram da planilha não entram aqui (são só totais).</p>`;
 }
 
 /** Orçamento como na planilha: itens nas linhas, meses nas colunas (orçado e realizado). */
@@ -974,7 +1013,11 @@ document.addEventListener('click', e => {
   else if (act === 'fechar') { ui.sheet = null; renderSheet(); }
   else if (act === 'chip') { lerSheet(); ui.sheet.item = id; renderSheet(); $('#sheet [name=valor]')?.focus(); }
   else if (act === 'sheet-tipo') { lerSheet(); ui.sheet.tipo = id; ui.sheet.item = ''; renderSheet(); }
-  else if (act === 'sheet-forma') { lerSheet(); ui.sheet.forma = id; renderSheet(); }
+  else if (act === 'sheet-forma') {
+    lerSheet(); ui.sheet.forma = id;
+    if (C.ehCredito(ui.sheet) && !C.CARTOES.includes(ui.sheet.conta)) ui.sheet.conta = C.CARTOES[0];
+    renderSheet();
+  }
   else if (act === 'sheet-del') {
     if (confirm('Excluir este lançamento?')) { st.transactions = st.transactions.filter(t => t.id !== ui.sheet.editId); ui.sheet = null; salvar(); renderSheet(); render(); toast('Lançamento excluído'); }
   }
@@ -989,6 +1032,13 @@ document.addEventListener('click', e => {
   else if (act === 'proj') { ui.aberto['p' + id] = !ui.aberto['p' + id]; render(); document.getElementById('m-' + id)?.scrollIntoView({ block: 'nearest' }); }
   else if (act === 'sub') { ui.sub = id; render(); }
   else if (act === 'orc-modo') { ui.orcModo = id; render(); }
+  else if (act === 'f-conta') { ui.fConta = id; render(); }
+  else if (act === 'cartao') { ui.cartao = id; render(); }
+  else if (act === 'ver-fatura') {
+    // A fatura que vence no mês seguinte é a das compras deste mês (na maioria dos casos).
+    ui.cartao = id; ui.sub = 'orcamento'; ui.orcModo = 'cartoes'; ui.mes = C.addMeses(ui.mes, 1);
+    if (location.hash === '#mais') render(); else location.hash = '#mais';
+  }
   else if (act === 'parc-lancar') {
     const p = ui.parc;
     abrirSheet({ preset: { tipo: 'despesa', forma: 'parcelado', parcelas: Math.max(2, +p.vezes || 2), valorModo: 'parcela', valor: p.valor, mesOrc: p.inicio } });
@@ -1116,6 +1166,12 @@ document.addEventListener('change', async e => {
     salvar(); render(); toast('Categoria atualizada'); return;
   }
   if (el.dataset.opt) { ui[el.dataset.opt] = el.checked; render(); return; }
+  if (el.dataset.cartaoCfg) {
+    const c = el.dataset.cartaoCfg, v = Math.max(0, Math.min(31, Math.round(+el.value || 0)));
+    st.settings.cartoes ??= {};
+    st.settings.cartoes[c] = { ...st.settings.cartoes[c], [el.dataset.campo]: v || null };
+    salvar(); render(); toast(`${c}: ${el.dataset.campo === 'fecha' ? 'fechamento' : 'vencimento'} dia ${v || '—'}`); return;
+  }
   if (el.dataset.cancel) {
     if (el.checked) ui.cancelar[el.dataset.cancel] = C.addMeses(C.mesAtual(st), 1); else delete ui.cancelar[el.dataset.cancel];
     render(); return;

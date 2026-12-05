@@ -196,6 +196,14 @@ body.travado { overflow: hidden; }
 .chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
 .chip { flex: none; padding: 7px 12px; border-radius: 99px; border: 1px solid var(--borda); background: var(--bg); font-size: .82rem; }
 .chip.on { background: var(--pri); color: var(--pri-txt); border-color: var(--pri); }
+.filtro-conta { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.filtro-conta .chip { color: var(--txt); }
+.filtro-conta .chip.on { color: var(--pri-txt); }
+.filtro-conta .nota { margin: 0; }
+.grade.cartoes { grid-template-columns: repeat(3, 1fr); margin-bottom: 10px; }
+.cartao-res { display: flex; flex-direction: column; gap: 2px; text-align: left; color: var(--txt); cursor: pointer; min-width: 0; }
+.cartao-res b { font-size: 1.05rem; overflow-wrap: anywhere; }
+.cartao-res.on { border-color: var(--pri); box-shadow: 0 0 0 1px var(--pri); }
 .novo-box { display: flex; flex-direction: column; gap: 10px; padding: 10px; border-radius: 12px; background: var(--trilho); }
 .oculto-total { display: none !important; }
 #sheet details summary { font-weight: 500; color: var(--sub); font-size: .9rem; }

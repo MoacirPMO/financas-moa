@@ -319,6 +319,44 @@ export function movimentos(st) {
   return out;
 }
 
+// ---------- Cartões de crédito (para bater com a fatura) ----------
+export const CARTOES = ['Nubank', 'C6', 'Itaú'];
+export const ehCredito = t => t.forma === 'credito' || t.forma === 'parcelado';
+export const cfgCartao = (st, c) => st.settings.cartoes?.[c] || {};
+/** Mês do vencimento da fatura em que cai uma compra. Compra no dia do fechamento ou depois vai para a fatura seguinte. */
+export function mesFatura(data, cfg) {
+  const [y, m, d] = data.split('-').map(Number);
+  const ym = `${y}-${pad(m)}`;
+  const f = +cfg.fecha || 0, v = +cfg.vence || 0;
+  if (!f) return addMeses(ym, 1); // sem fechamento informado: compras do mês pagas no mês seguinte
+  const fecha = d < f ? ym : addMeses(ym, 1);
+  return v > f ? fecha : addMeses(fecha, 1);
+}
+/** Período de compras da fatura que vence no mês (datas ISO, inclusive). */
+export function periodoFatura(mes, cfg) {
+  const f = +cfg.fecha || 0, v = +cfg.vence || 0;
+  const iso = (ym, d) => { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)).toISOString().slice(0, 10); };
+  if (!f) { const ant = addMeses(mes, -1); return { de: iso(ant, 1), ate: iso(mes, 0) }; }
+  const fecha = v > f ? mes : addMeses(mes, -1);
+  return { de: iso(addMeses(fecha, -1), f), ate: iso(fecha, f - 1) };
+}
+/** Lançamentos de um cartão na fatura que vence no mês: compras à vista, cada parcela no seu mês e estornos (negativos). */
+export function fatura(st, cartao, mes) {
+  const cfg = cfgCartao(st, cartao);
+  const linhas = [];
+  for (const t of st.transactions) {
+    if (t.conta !== cartao || t.origem === 'planilha' || !ehCredito(t) || !t.data || t.tipo === 'investimento') continue;
+    const sinal = t.tipo === 'renda' ? -1 : 1;
+    const n = t.forma === 'parcelado' ? Math.max(1, +t.parcelas || 1) : 1;
+    const m0 = mesFatura(t.data, cfg);
+    for (let k = 0; k < n; k++) {
+      if (addMeses(m0, k) === mes) linhas.push({ ...t, valor: sinal * t.valor / n, parcela: n > 1 ? `${k + 1}/${n}` : '' });
+    }
+  }
+  linhas.sort((a, b) => (a.data + a.id).localeCompare(b.data + b.id));
+  return { linhas, total: linhas.reduce((s, l) => s + l.valor, 0), cfg, periodo: periodoFatura(mes, cfg) };
+}
+
 export function mesAtual() { return hojeISO().slice(0, 7); }
 
 const TIPO_LANC = { renda: 'renda', investimento: 'investimento', fixo: 'despesa', variavel: 'despesa' };
