@@ -196,6 +196,13 @@ body.travado { overflow: hidden; }
 .chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
 .chip { flex: none; padding: 7px 12px; border-radius: 99px; border: 1px solid var(--borda); background: var(--bg); font-size: .82rem; }
 .chip.on { background: var(--pri); color: var(--pri-txt); border-color: var(--pri); }
+.fechamento { border-color: var(--pri); margin-bottom: 12px; }
+.fechamento h2 { margin-top: 0; }
+.fechamento h3 { margin: 12px 0 4px; font-size: .9rem; }
+.aviso-fechar { display: block; width: 100%; text-align: left; color: var(--txt); border-color: var(--alerta); margin-bottom: 12px; cursor: pointer; font-weight: 600; }
+.meta-pat .barra { margin: 8px 0; }
+.meta-pat .linha > b, .fechamento .linha > :last-child { white-space: nowrap; }
+.meta-pat details { margin-top: 8px; }
 .filtro-conta { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
 .filtro-conta .chip { color: var(--txt); }
 .filtro-conta .chip.on { color: var(--pri-txt); }

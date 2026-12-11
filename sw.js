@@ -1,5 +1,5 @@
 // Cache do app para abrir offline. Mude a versão a cada atualização dos arquivos.
-const CACHE = 'financas-v12';
+const CACHE = 'financas-v13';
 const ARQS = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/core.js', 'js/nuvem.js', 'js/config.js', 'js/importar.js', 'js/seed.js', 'icon.svg', 'manifest.webmanifest'];
 
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARQS)).then(() => self.skipWaiting())));

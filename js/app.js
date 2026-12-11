@@ -1,5 +1,5 @@
 import * as C from './core.js';
-import { lerOFX, lerCSV, deBancos } from './importar.js';
+import { lerOFX, lerCSV, deBancos, contaDoBanco } from './importar.js';
 
 let st = C.carregar();
 const ui = {
@@ -117,9 +117,47 @@ function opcoesItens(tipo, selId, mes = ui.mes, comNovo = false) {
   return h;
 }
 
+// ================= Fechamento do mês =================
+/** Item de investimento para onde vai a sobra (reserva de emergência, se existir). */
+function itemDaSobra() {
+  const invs = st.items.filter(i => i.tipo === 'investimento');
+  return invs.find(i => i.id === st.settings.itemSobra) || invs.find(i => /reserva/i.test(i.id + i.nome)) || invs[0];
+}
+function cardFechamento(r) {
+  const m = r.mes, fe = st.fechamentos?.[m];
+  const metaPct = st.settings.metaInvest;
+  const pInv = r.rendaReal ? r.investReal / r.rendaReal : 0;
+  const custos = [...r.linhas.fixo, ...r.linhas.variavel];
+  const estouros = custos.filter(l => l.gasto - l.orcado > 0.5).sort((a, b) => (b.gasto - b.orcado) - (a.gasto - a.orcado)).slice(0, 3);
+  const economias = custos.filter(l => l.orcado - l.gasto > 0.5).sort((a, b) => (b.orcado - b.gasto) - (a.orcado - a.gasto)).slice(0, 3);
+  const lista = (arr, f) => arr.map(l => `<div class="linha"><span>${esc(l.nome)}</span><span>${f(l)}</span></div>`).join('');
+  const sobra = Math.round(r.sobra * 100) / 100;
+  const it = itemDaSobra();
+  const acoes = fe
+    ? `<p class="pos">✓ Mês fechado em ${new Date(fe.em).toLocaleDateString('pt-BR')}${fe.investiuSobra ? ` · sobra de ${R(fe.investiuSobra)} investida` : ''}.</p>
+       <button class="link" data-act="mes-reabrir" data-id="${m}">Reabrir o mês</button>`
+    : `${sobra > 0.5 && it ? `<button class="primario" data-act="investir-sobra" data-id="${m}" data-v="${sobra}">Investir a sobra: ${R(sobra)} em ${esc(it.nome)}</button>` : ''}
+       ${sobra < -0.5 ? `<p class="neg">O mês fechou ${R(sobra)}: o que faltou saiu do caixa ou da reserva.</p>` : ''}
+       <button data-act="mes-fechar" data-id="${m}">${sobra > 0.5 ? 'Fechar sem investir a sobra' : 'Fechar o mês'}</button>`;
+  return `<section class="card fechamento"><h2>Fechamento de ${C.nomeMes(m)}</h2>
+    <div class="conta">
+      <div class="linha"><span>Renda recebida</span><b>${R(r.rendaReal)}</b> </div>
+      <div class="linha"><span>− Custos fixos <small>(orçado ${R(r.tot.fixo.orcado)})</small></span><span>${R(r.tot.fixo.real)}</span></div>
+      <div class="linha"><span>− Custos variáveis <small>(orçado ${R(r.tot.variavel.orcado)})</small></span><span>${R(r.tot.variavel.real)}</span></div>
+      <div class="linha"><span>− Investido</span><span>${R(r.investReal)}</span></div>
+      <div class="linha total"><span>= Sobra</span><b class="${sobra < 0 ? 'neg' : 'pos'}">${R(sobra)}</b></div></div>
+    <p class="nota">Investiu ${pct(pInv)} da renda (meta ${pct(metaPct)})${sobra > 0.5 ? `; investindo a sobra, chega a ${pct((r.investReal + sobra) / (r.rendaReal || 1))}` : ''}.</p>
+    ${estouros.length ? `<h3>Passou do orçado</h3>${lista(estouros, l => `<span class="neg">+${R(l.gasto - l.orcado)}</span>`)}` : ''}
+    ${economias.length ? `<h3>Gastou menos</h3>${lista(economias, l => `<span class="pos">−${R(l.orcado - l.gasto)}</span>`)}` : ''}
+    <div class="acoes">${acoes}</div></section>`;
+}
+
 // ================= Mês (formato da planilha) =================
 function viewMes() {
   const r = C.resumoMes(st, ui.mes, {});
+  const ant = C.addMeses(C.mesAtual(st), -1);
+  const lembrete = r.atual && !st.fechamentos?.[ant] && C.movimentos(st).some(t => t.mes === ant && t.origem !== 'planilha')
+    ? `<button class="card aviso-fechar" data-act="ir-fechamento" data-id="${ant}">📒 ${C.nomeMes(ant)} ainda não foi fechado. Ver o resumo e investir a sobra →</button>` : '';
   const dica = C.dicasMes(st, r);
   const f = dica?.rit.frac;
   const editavel = !r.passado;
@@ -169,6 +207,7 @@ function viewMes() {
   }
 
   return `${navMes()}
+  ${lembrete}${r.passado ? cardFechamento(r) : ''}
   <section class="grade">
     <div class="card destaque"><small>Sobra ${r.passado ? 'do mês' : 'prevista'} (renda − custos − investimento)</small>
       <div class="valor grande ${r.sobra < 0 ? 'neg' : 'pos'}">${R(r.sobra)}</div>
@@ -334,6 +373,12 @@ function salvarSheet(outro) {
   if (s.mesOrc) t.mesOrc = s.mesOrc;
   if (s.editId) st.transactions = st.transactions.map(x => x.id === s.editId ? { ...Object.fromEntries(Object.entries(x).filter(([k]) => k !== 'mesOrc')), ...t } : x);
   else st.transactions.push(t);
+  if (ui.fecharDepois && t.tipo === 'investimento') {
+    const m = ui.fecharDepois, r = C.resumoMes(st, m);
+    (st.fechamentos ??= {})[m] = { em: new Date().toISOString(), renda: r.rendaReal, gasto: r.gasto, investido: r.investReal, sobra: Math.round(r.sobra * 100) / 100, investiuSobra: valor };
+    st.settings.itemSobra = itemId;
+  }
+  ui.fecharDepois = null;
   salvar();
   if (outro) {
     // Mantém data, conta, forma e mês; limpa valor, item e descrição.
@@ -416,6 +461,41 @@ function cardBancos() {
     ${ui.imp?.bancos ? viewImport() : botaoDesfazer()}
   </details>`;
 }
+/**
+ * Guarda o que o banco informa além dos lançamentos: saldo de cada conta, faturas fechadas e a fatura em aberto
+ * de cada cartão (para "fatura do banco × lançado"), e os dias de fechamento/vencimento quando ainda não foram informados.
+ */
+function guardarBancos(resp) {
+  if (!resp?.contas) return;
+  const dataBR = s => new Date(new Date(s).getTime() - 3 * 36e5).toISOString().slice(0, 10);
+  const porConta = Object.fromEntries(resp.contas.map(c => [c.id, c]));
+  st.bancos = {
+    em: new Date().toISOString(),
+    contas: resp.contas.map(c => ({ conta: contaDoBanco(c) || c.banco, nome: c.nome, tipo: c.tipo, saldo: c.saldo ?? null })),
+  };
+  const novas = {};
+  const somar = (cartao, venc, total, aberta) => {
+    const mes = venc.slice(0, 7);
+    const f = ((novas[cartao] ??= {})[mes] ??= { total: 0, vencimento: venc, aberta, em: st.bancos.em });
+    f.total = Math.round((f.total + total) * 100) / 100;
+  };
+  for (const f of resp.faturas || []) {
+    const c = porConta[f.accountId]; if (!c || !f.vencimento || typeof f.total !== 'number') continue;
+    somar(contaDoBanco(c) || c.banco, dataBR(f.vencimento), f.total, false);
+  }
+  for (const c of resp.contas) {
+    if (c.tipo !== 'CREDIT') continue;
+    const cartao = contaDoBanco(c) || c.banco;
+    // Fatura em aberto: o saldo do cartão no banco (ainda pode mudar até fechar).
+    if (c.venceEm && typeof c.saldo === 'number' && !novas[cartao]?.[dataBR(c.venceEm).slice(0, 7)]) somar(cartao, dataBR(c.venceEm), c.saldo, true);
+    const cfg = (st.settings.cartoes ??= {})[cartao] ??= {};
+    if (!cfg.fecha && c.fechaEm) cfg.fecha = +dataBR(c.fechaEm).slice(8);
+    if (!cfg.vence && c.venceEm) cfg.vence = +dataBR(c.venceEm).slice(8);
+  }
+  st.faturasBanco ??= {};
+  for (const [cartao, meses] of Object.entries(novas)) st.faturasBanco[cartao] = { ...st.faturasBanco[cartao], ...meses };
+  salvar();
+}
 /** Marca o que já existe (mesmo id do banco) ou parece um lançamento seu (mesmo valor, até 3 dias de diferença). */
 function marcarLinhas(linhas) {
   const chaves = new Set(st.transactions.map(t => t.fitid || `${t.data}|${t.valor}|${t.desc}`));
@@ -456,6 +536,22 @@ function viewImport() {
 
 // ================= Próximos meses =================
 // ---------- Caixa ----------
+/** Contas correntes que entram no caixa: sem a conta da empresa (MEI) e sem a XP (investimentos). */
+const FORA_DO_CAIXA = ['Nubank Empresas', 'XP'];
+function saldoBancos() {
+  const cs = (st.bancos?.contas || []).filter(c => c.tipo === 'BANK' && typeof c.saldo === 'number');
+  const usadas = cs.filter(c => !FORA_DO_CAIXA.includes(c.conta));
+  return { cs, total: Math.round(usadas.reduce((s, c) => s + c.saldo, 0) * 100) / 100, em: st.bancos?.em };
+}
+function saldoBancosHTML() {
+  const b = saldoBancos();
+  if (!b.cs.length) return '';
+  return `<div class="conta"><small>Saldo nos bancos (lido em ${new Date(b.em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}; os bancos atualizam 1 vez por dia)</small>
+    ${b.cs.map(c => `<div class="linha"><span>${esc(c.conta)}${FORA_DO_CAIXA.includes(c.conta) ? ' <small>(fora do caixa)</small>' : ''}</span><span>${R(c.saldo)}</span></div>`).join('')}
+    <div class="linha total"><span>Soma para o caixa</span><b>${R(b.total)}</b></div>
+    <button type="button" data-act="caixa-bancos">Usar ${R(b.total)} como saldo de hoje</button>
+    <small>Dinheiro em espécie não vem do banco: some à mão se tiver.</small></div>`;
+}
 function viewCaixa(cx) {
   const c = st.caixa;
   const tab = cx.atual != null ? `<div class="tabela"><table class="cx-tab"><thead><tr><th>Mês</th><th>Entra</th><th>Sai</th><th>Caixa no fim</th></tr></thead><tbody>
@@ -473,6 +569,7 @@ function viewCaixa(cx) {
     <div class="dupla"><label>Saldo em conta agora <small>(soma de Itaú, C6, Nubank...; sem investimentos)</small><input name="valor" type="number" step="0.01" inputmode="decimal" required value="${c?.valor ?? ''}"></label>
     <label>Data do saldo<input name="data" type="date" value="${C.hojeISO()}" required></label></div>
     <button class="primario">${c ? 'Atualizar caixa' : 'Salvar caixa'}</button>
+    ${saldoBancosHTML()}
   </form>
   ${tab ? `<details class="card" ${ui.aberto.cxTab ? 'open' : ''} data-toggle="cxTab"><summary>Caixa mês a mês</summary>${tab}</details>` : ''}`;
 }
@@ -580,6 +677,43 @@ function viewProximos() {
 }
 
 // ================= Patrimônio =================
+const difMeses = (a, b) => { const [y1, m1] = a.split('-').map(Number), [y2, m2] = b.split('-').map(Number); return (y2 - y1) * 12 + m2 - m1; };
+const BASES_META = { resgatavel: 'Investido sem previdência', investido: 'Investido total (com previdência)', liquido: 'Patrimônio líquido (com bens)' };
+/** Meta de patrimônio: quanto falta, quanto guardar por mês até a data e quando chega no ritmo atual. */
+function cardMetaPatrimonio(p, aportes) {
+  const mp = st.settings.metaPatrimonio;
+  const atualMes = C.mesAtual(st);
+  const form = `<form id="f-meta-pat" class="form">
+    <div class="dupla"><label>Quero chegar a (R$)<input name="valor" type="number" step="0.01" min="1" required value="${mp?.valor || ''}" placeholder="Ex.: 100000"></label>
+    <label>Até<input name="ate" type="month" required min="${C.addMeses(atualMes, 1)}" value="${mp?.ate || C.addMeses(atualMes, 24)}"></label></div>
+    <div class="dupla"><label>Contando${sel('base', BASES_META, mp?.base || 'resgatavel')}</label>
+    <label>Rendimento esperado (% ao ano)<input name="rend" type="number" step="0.5" min="0" max="30" value="${mp?.rend ?? 10}"></label></div>
+    <button class="primario">${mp ? 'Atualizar meta' : 'Salvar meta'}</button>${mp ? ' <button type="button" class="link" data-act="meta-pat-del">Apagar meta</button>' : ''}</form>`;
+  if (!mp) return `<div class="card"><b>🎯 Meta de patrimônio</b><p class="nota">Defina quanto quer juntar e até quando. O app mostra quanto guardar por mês e quando você chega no ritmo atual.</p>${form}</div>`;
+  const atual = p[mp.base] || 0;
+  const falta = Math.max(0, mp.valor - atual);
+  const n = Math.max(1, difMeses(atualMes, mp.ate));
+  const r = Math.pow(1 + (+mp.rend || 0) / 100, 1 / 12) - 1;
+  const cresc = Math.pow(1 + r, n);
+  const porMes = falta <= 0 ? 0 : Math.max(0, r ? (mp.valor - atual * cresc) * r / (cresc - 1) : falta / n);
+  const ritmo = mp.base === 'resgatavel' ? aportes.resg : aportes.total;
+  let chega = null;
+  if (falta <= 0) chega = 0;
+  else if (ritmo > 0 || r > 0) { let s = atual; for (let k = 1; k <= 600; k++) { s = s * (1 + r) + Math.max(0, ritmo); if (s >= mp.valor) { chega = k; break; } } }
+  const mesChega = chega != null ? C.addMeses(atualMes, chega) : null;
+  const noPrazo = mesChega && mesChega <= mp.ate;
+  const prog = Math.min(1, atual / mp.valor);
+  return `<div class="card meta-pat">
+    <div class="linha"><b>🎯 Meta: ${R(mp.valor)} até ${C.nomeMes(mp.ate)}</b><b>${pct(prog)}</b></div>
+    <div class="barra ok" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(prog * 100)}"><b style="width:${prog * 100}%"></b></div>
+    <div class="linha"><span>${esc(BASES_META[mp.base])} hoje</span><b>${R(atual)}</b></div>
+    <div class="linha"><span>Falta</span><b>${R(falta)}</b></div>
+    ${falta > 0 ? `<div class="linha"><span>Guardar por mês (${n} meses, rendendo ${mp.rend}% a.a.)</span><b class="pos">${R(porMes)}</b></div>
+    <div class="linha"><span>No ritmo atual (${R(ritmo)}/mês)</span><b class="${noPrazo ? 'pos' : 'neg'}">${mesChega ? `chega em ${C.nomeMes(mesChega)}` : 'não chega'}</b></div>
+    <p class="nota">${noPrazo ? 'No ritmo atual você chega antes do prazo.' : `Para chegar no prazo, aumente os aportes em ${R(Math.max(0, porMes - ritmo))}/mês.`} Ritmo = média de aportes dos últimos 3 meses.</p>`
+    : '<p class="pos">Meta alcançada! 🎉 Defina a próxima.</p>'}
+    <details><summary>Mudar a meta</summary>${form}</details></div>`;
+}
 function viewPatrimonio() {
   const atual = C.mesAtual(st);
   const p = C.patrimonioMes(st, atual);
@@ -612,6 +746,7 @@ function viewPatrimonio() {
     <div class="card"><small>Investido total</small><div class="valor">${R(p.investido)}</div><small>com previdência</small></div>
     <div class="card"><small>Bens</small><div class="valor">${R(p.bens)}</div><small>dívidas ${R(p.divida)}</small></div>
   </section>
+  ${cardMetaPatrimonio(p, { resg: ultimoAporteResg, total: ultimoAporte })}
   <div class="card"><small>Evolução: sem previdência <b style="color:var(--i)">●</b> previdência <b style="color:#c4b5fd">●</b> bens <b style="color:var(--g)">●</b> · número = sem previdência</small><div class="grafico2">${graf}</div></div>
   <div class="card"><div class="tabela"><table class="cx-tab"><thead><tr><th>Mês</th><th>Sem prev.</th><th>Variação</th><th>Aportes</th><th>Previdência</th><th>Total</th></tr></thead><tbody>${tabela}</tbody></table></div>
     <p class="nota">"Sem prev." = investimentos + reservas, o dinheiro que você pode resgatar. Variação e aportes são dessa parte (inclui rendimentos e resgates, como o lance do consórcio em julho).</p>
@@ -815,8 +950,21 @@ function viewFaturas() {
   const cartao = C.CARTOES.includes(ui.cartao) ? ui.cartao : C.CARTOES[0];
   const fats = Object.fromEntries(C.CARTOES.map(c => [c, C.fatura(st, c, m)]));
   const f = fats[cartao], cfg = f.cfg;
+  const banco = c => st.faturasBanco?.[c]?.[m];
+  const difTxt = (fb, lanc) => {
+    const d = Math.round((fb.total - lanc) * 100) / 100;
+    return Math.abs(d) < 1 ? '<span class="pos">✓ bate</span>' : `<span class="neg">${d > 0 ? 'faltam' : 'sobram'} ${R(Math.abs(d))}</span>`;
+  };
   const resumo = `<div class="grade cartoes">${C.CARTOES.map(c => `<button class="card cartao-res ${c === cartao ? 'on' : ''}" data-act="cartao" data-id="${esc(c)}">
-    <small>💳 ${esc(c)}</small><b>${R(fats[c].total)}</b><small>${fats[c].linhas.length} lançamentos</small></button>`).join('')}</div>`;
+    <small>💳 ${esc(c)}</small><b>${R(fats[c].total)}</b><small>${fats[c].linhas.length} lançamentos</small>
+    ${banco(c) ? `<small>banco ${R(banco(c).total)} · ${difTxt(banco(c), fats[c].total)}</small>` : ''}</button>`).join('')}</div>`;
+  const fb = banco(cartao);
+  const comparar = fb ? `<div class="conta">
+      <div class="linha"><span>Fatura do banco${fb.aberta ? ' <small>(em aberto, ainda muda)</small>' : ''}</span><b>${R(fb.total)}</b></div>
+      <div class="linha"><span>Lançado no app</span><span>${R(f.total)}</span></div>
+      <div class="linha total"><span>Diferença</span><b>${difTxt(fb, f.total)}</b></div>
+      <small>vence ${fmtISO(fb.vencimento)} · lido do banco em ${new Date(fb.em).toLocaleDateString('pt-BR')}${Math.abs(fb.total - f.total) >= 1 ? ` · ${fb.total > f.total ? 'falta lançar algo (ou veio de outro cartão)' : 'há lançamento a mais ou no cartão errado'}` : ''}</small></div>`
+    : `<p class="nota">${logadoNuvem() ? 'Sem o valor do banco para esta fatura.' : 'Entre na nuvem para ler o valor da fatura no banco.'}</p>`;
   const linhas = f.linhas.map(t => {
     const it = itemPorId(t.item);
     return `<button class="lanc ${t.valor < 0 ? 'renda' : 'despesa'}" data-act="editar" data-id="${t.id}">
@@ -830,6 +978,8 @@ function viewFaturas() {
     <small>${cfg.fecha ? `Compras de ${fmtISO(f.periodo.de)} a ${fmtISO(f.periodo.ate)}` : `Sem dia de fechamento: mostra as compras de ${C.nomeMes(C.addMeses(m, -1))}. Informe os dias abaixo para bater com o banco.`}</small>
     <div class="dupla"><label>Fecha no dia<input type="number" min="1" max="31" value="${cfg.fecha || ''}" data-cartao-cfg="${esc(cartao)}" data-campo="fecha" placeholder="Ex.: 3"></label>
     <label>Vence no dia<input type="number" min="1" max="31" value="${cfg.vence || ''}" data-cartao-cfg="${esc(cartao)}" data-campo="vence" placeholder="Ex.: 10"></label></div>
+    ${comparar}
+    ${logadoNuvem() ? `<button data-act="faturas-banco" ${ui.lendoFaturas ? 'disabled' : ''}>${ui.lendoFaturas ? 'Lendo os bancos…' : 'Atualizar valores das faturas no banco'}</button>` : ''}
   </div>
   <section class="lista">${linhas || '<p class="vazio">Nenhum lançamento nesta fatura.</p>'}</section>
   <p class="nota">Ficou faltando algo? Confira se o lançamento está com a conta <b>${esc(cartao)}</b> e a forma <b>Crédito</b> ou <b>Parcelado</b>. Os lançamentos que vieram da planilha não entram aqui (são só totais).</p>`;
@@ -1010,7 +1160,7 @@ document.addEventListener('click', e => {
   if (act === 'mes') { ui.mes = C.addMeses(ui.mes, +d); render(); }
   else if (act === 'add') { abrirSheet({ item: id }); }
   else if (act === 'editar') { editarSheet(id); }
-  else if (act === 'fechar') { ui.sheet = null; renderSheet(); }
+  else if (act === 'fechar') { ui.sheet = null; ui.fecharDepois = null; renderSheet(); }
   else if (act === 'chip') { lerSheet(); ui.sheet.item = id; renderSheet(); $('#sheet [name=valor]')?.focus(); }
   else if (act === 'sheet-tipo') { lerSheet(); ui.sheet.tipo = id; ui.sheet.item = ''; renderSheet(); }
   else if (act === 'sheet-forma') {
@@ -1084,6 +1234,7 @@ document.addEventListener('click', e => {
     const desde = $('#bancos-desde')?.value || desdeSugerido();
     ui.bancos = { desde, buscando: true }; ui.imp = null; render();
     C.buscarBancos(desde).then(resp => {
+      guardarBancos(resp);
       const linhas = marcarLinhas(deBancos(resp, ui.impOpts.conta)).sort((a, b) => b.data.localeCompare(a.data));
       ui.bancos = { desde, resp };
       if (linhas.length) { ui.imp = linhas; ui.imp.bancos = true; }
@@ -1091,6 +1242,33 @@ document.addEventListener('click', e => {
     }).catch(err => {
       ui.bancos = { desde, erro: err instanceof TypeError ? 'Sem conexão com a internet.' : err.message };
     }).finally(render);
+  }
+  else if (act === 'meta-pat-del') { if (confirm('Apagar a meta de patrimônio?')) { delete st.settings.metaPatrimonio; salvar(); render(); } }
+  else if (act === 'ir-fechamento') { ui.mes = id; render(); window.scrollTo(0, 0); }
+  else if (act === 'investir-sobra') {
+    const it = itemDaSobra();
+    ui.fecharDepois = id; // ao salvar o investimento, o mês é fechado
+    abrirSheet({ item: it.id, preset: { valor: +b.dataset.v, mesOrc: id, data: C.hojeISO(), desc: `Sobra de ${C.nomeMes(id)}` } });
+  }
+  else if (act === 'mes-fechar') {
+    const r = C.resumoMes(st, id);
+    (st.fechamentos ??= {})[id] = { em: new Date().toISOString(), renda: r.rendaReal, gasto: r.gasto, investido: r.investReal, sobra: Math.round(r.sobra * 100) / 100 };
+    salvar(); render(); toast(`${C.nomeMes(id)} fechado`);
+  }
+  else if (act === 'mes-reabrir') { delete st.fechamentos[id]; salvar(); render(); }
+  else if (act === 'caixa-bancos') {
+    const b = saldoBancos();
+    st.caixa = { valor: b.total, data: (b.em ? new Date(new Date(b.em).getTime() - 3 * 36e5) : new Date()).toISOString().slice(0, 10) };
+    salvar(); render(); toast(`Caixa: ${R(b.total)}`);
+  }
+  else if (act === 'faturas-banco') {
+    ui.lendoFaturas = true; render();
+    C.buscarBancos(C.hojeISO()).then(resp => {
+      guardarBancos(resp);
+      if (!resp.faturas) alert('A função "pluggy" do Supabase ainda é a versão antiga: cole o código novo de ferramentas/supabase-funcao-pluggy.ts e faça o deploy.');
+      else toast('Valores das faturas atualizados');
+    }).catch(err => alert(err instanceof TypeError ? 'Sem conexão com a internet.' : err.message))
+      .finally(() => { ui.lendoFaturas = false; render(); });
   }
   else if (act === 'imp-desfazer') {
     const u = ultimaImportacao();
@@ -1263,6 +1441,9 @@ document.addEventListener('submit', e => {
     st.patrimonio.contas.push({ id, nome: v.nome.trim(), tipo: v.tipo });
     (st.patrimonio.saldos[C.mesAtual(st)] ??= {})[id] = +v.valor;
     salvar(); render(); toast('Conta adicionada');
+  } else if (f.id === 'f-meta-pat') {
+    st.settings.metaPatrimonio = { valor: +v.valor, ate: v.ate, base: v.base, rend: +v.rend || 0 };
+    salvar(); render(); toast('Meta de patrimônio salva');
   } else if (f.id === 'f-caixa') {
     st.caixa = { valor: +v.valor, data: v.data };
     salvar(); render(); toast('Caixa atualizado');
